@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Hollow Purple</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:system-ui,sans-serif;color:#fff}
+#stage{position:fixed;inset:0}
+#v{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1);filter:brightness(.8) contrast(1.1)}
+#c{position:absolute;inset:0;width:100%;height:100%}
+#hint{position:fixed;left:0;right:0;bottom:calc(18px + env(safe-area-inset-bottom,0px));text-align:center;font-size:15px;text-shadow:0 0 8px #000;pointer-events:none;padding:0 16px}
+#start{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;background:#05020f;z-index:5;text-align:center;padding:24px}
+#start h1{margin:0;font-size:30px;letter-spacing:2px;background:linear-gradient(90deg,#ff4040,#b050ff,#3c7bff);-webkit-background-clip:text;color:transparent}
+#start p{margin:0;max-width:340px;line-height:1.5;opacity:.85;font-size:14px}
+button{font-size:18px;padding:14px 40px;border:0;border-radius:30px;background:#b050ff;color:#fff;font-weight:700}
+</style></head><body>
+<div id="start"><h1>無量空処 · HOLLOW PURPLE</h1>
+<p>✌️ Index + middle finger = <b style="color:#ff5555">Red</b> &amp; <b style="color:#5b8cff">Blue</b>.<br>Pinch them together = <b style="color:#c070ff">Purple</b>.<br>Open your palm (or tap) = fire.<br>Two hands also work: one index finger each.</p>
+<button id="go">Start camera</button><p id="err" style="color:#f66"></p></div>
+<div id="stage"><video id="v" playsinline muted></video><canvas id="c"></canvas></div>
+<div id="hint"></div>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js"></script>
+<script>
+const $=id=>document.getElementById(id),cv=$('c'),g=cv.getContext('2d'),vid=$('v'),stage=$('stage'),hint=$('hint');
+let W,H,hands=[];
+function rs(){W=cv.width=innerWidth;H=cv.height=innerHeight}rs();addEventListener('resize',rs);
+const d=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y),rnd=(a,b)=>a+Math.random()*(b-a),cl=(v,a,b)=>Math.max(a,Math.min(b,v));
+function map(l){const vw=vid.videoWidth,vh=vid.videoHeight,s=Math.max(W/vw,H/vh);return{x:W-(l.x*vw*s+(W-vw*s)/2),y:l.y*vh*s+(H-vh*s)/2}}
+function onRes(r){hands=(r.multiHandLandmarks||[]).map(l=>{const p=l.map(map);const e=[8,12,16,20].map(t=>d(p[t],p[0])>d(p[t-2],p[0])*1.15);return{p,e,n:e.filter(Boolean).length,size:d(p[0],p[9])}})}
+const COL={r:'255,50,50',b:'60,130,255',p:'190,80,255'};
+let T=0,last=performance.now(),charged=0,mergeT=0,proj=null,flash=0,shake=0,bs=40,merged=false;
+const R={x:0,y:0,v:0},B={x:0,y:0,v:0},P={x:0,y:0,v:0};
+let pa=[],rings=[],blasts=[];
+function targets(){
+  let r=null,b=null,th=0,open=hands.some(h=>h.n>=4);
+  const one=hands.find(h=>h.e[0]&&h.e[1]&&!h.e[2]&&!h.e[3]);
+  if(one){r=one.p[8];b=one.p[12];th=one.size*.4}
+  else{
+    const hs=hands.filter(h=>h.e[0]&&!h.e[1]&&!h.e[2]&&!h.e[3]).sort((a,b)=>a.p[8].x-b.p[8].x);
+    if(hs.length>=2){r=hs[0].p[8];b=hs[1].p[8];th=Math.max(hs[0].size,hs[1].size)*.9}
+    else if(hs.length==1)r=hs[0].p[8];
+  }
+  return{r,b,th,open}
+}
+function upd(o,tg,dt){
+  if(tg){if(o.v<.05){o.x=tg.x;o.y=tg.y}const k=Math.min(1,dt*25);o.x+=(tg.x-o.x)*k;o.y+=(tg.y-o.y)*k;o.v=Math.min(1,o.v+dt*5)}
+  else o.v=Math.max(0,o.v-dt*5)
+}
+function spark(x,y,vx,vy,l,c,s){pa.push({x,y,vx,vy,l,m:l,c,s})}
+function orb(o,k,r,a){
+  a=a==null?o.v:a;if(a<.02)return;
+  const col=COL[k];r*=1+.07*Math.sin(T*12+(k=='b'?2:0));
+  g.globalCompositeOperation='lighter';
+  let gr=g.createRadialGradient(o.x,o.y,0,o.x,o.y,r*3);
+  gr.addColorStop(0,`rgba(${col},${.9*a})`);gr.addColorStop(.35,`rgba(${col},${.35*a})`);gr.addColorStop(1,`rgba(${col},0)`);
+  g.fillStyle=gr;g.beginPath();g.arc(o.x,o.y,r*3,0,7);g.fill();
+  gr=g.createRadialGradient(o.x,o.y,0,o.x,o.y,r*.7);
+  gr.addColorStop(0,`rgba(255,255,255,${a})`);gr.addColorStop(1,`rgba(${col},0)`);
+  g.fillStyle=gr;g.beginPath();g.arc(o.x,o.y,r*.7,0,7);g.fill();
+  for(let i=0;i<3;i++){
+    g.save();g.translate(o.x,o.y);g.rotate(T*(k=='b'?-1:1)*(1.5+i*.8)+i*2.1);g.scale(1,.35+.2*i);
+    g.strokeStyle=`rgba(${col},${.8*a})`;g.lineWidth=2+i;g.beginPath();g.arc(0,0,r*(1.05+.25*i),0,6.3);g.stroke();g.restore()
+  }
+  for(let i=0;i<3;i++){
+    const an=rnd(0,6.28),c=Math.cos(an),s=Math.sin(an);
+    if(k!='b')spark(o.x+c*r,o.y+s*r,c*r*3,s*r*3,.5,k=='p'?COL.p:COL.r,rnd(1.5,3.5));
+    if(k!='r')spark(o.x+c*r*3,o.y+s*r*3,-c*r*5,-s*r*5,.55,k=='p'?COL.p:COL.b,rnd(1.5,3.5));
+  }
+}
+function boom(x,y){
+  flash=1;shake=1;
+  rings.push({x,y,l:0},{x,y,l:-.12});blasts.push({x,y,l:0});
+  for(let i=0;i<320;i++){const a=rnd(0,6.28),sp=rnd(150,1500);spark(x,y,Math.cos(a)*sp,Math.sin(a)*sp,rnd(.5,1.5),Math.random()<.3?'255,255,255':COL.p,rnd(1.5,5))}
+  for(let i=0;i<60;i++){const a=rnd(0,6.28),sp=rnd(300,900);spark(x,y,Math.cos(a)*sp,Math.sin(a)*sp,rnd(.6,1.2),COL.r,3)}
+  for(let i=0;i<60;i++){const a=rnd(0,6.28),sp=rnd(300,900);spark(x,y,Math.cos(a)*sp,Math.sin(a)*sp,rnd(.6,1.2),COL.b,3)}
+  if(navigator.vibrate)navigator.vibrate([60,30,120])
+}
+function fire(){
+  if(charged<=0||proj)return;
+  const h=hands[0];let dx=0,dy=-1;
+  if(h){dx=h.p[9].x-h.p[0].x;dy=h.p[9].y-h.p[0].y;if(Math.hypot(dx,dy)<h.size*.4){dx=W/2-P.x;dy=H*.4-P.y}}
+  else{dx=W/2-P.x;dy=H*.4-P.y}
+  const L=Math.hypot(dx,dy)||1;
+  proj={x:P.x,y:P.y,vx:dx/L*W*.9,vy:dy/L*W*.9,t:0,r:bs*1.7};
+  rings.push({x:P.x,y:P.y,l:.55});charged=0;P.v=0;
+}
+function draw(now){
+  requestAnimationFrame(draw);
+  const dt=Math.min(.05,(now-last)/1e3);last=now;T+=dt;
+  g.globalCompositeOperation='source-over';g.clearRect(0,0,W,H);
+  if(hands[0])bs=cl(hands[0].size*.35,24,56);
+  const t=targets();
+  upd(R,t.r,dt);upd(B,t.b,dt);
+  merged=!!(t.r&&t.b&&d(t.r,t.b)<t.th);
+  if(merged)mergeT+=dt;else mergeT=0;
+  const pm=cl(mergeT/.35,0,1);
+  if(mergeT>.35)charged=4;else if(charged>0&&!merged)charged-=dt;
+  if(charged>0){
+    let tp=merged?{x:(R.x+B.x)/2,y:(R.y+B.y)/2}:(hands[0]?hands[0].p[9]:null);
+    if(tp){if(P.v<.05){P.x=tp.x;P.y=tp.y}P.x+=(tp.x-P.x)*Math.min(1,dt*12);P.y+=(tp.y-P.y)*Math.min(1,dt*12)}
+    P.v=Math.min(1,P.v+dt*4)
+  }else P.v=Math.max(0,P.v-dt*6);
+  if(charged>0&&!merged&&t.open&&!proj)fire();
+  const fade=merged?1-pm:1;
+  orb(R,'r',bs,R.v*fade);orb(B,'b',bs,B.v*fade);
+  if(P.v>.02){orb(P,'p',bs*(1.3+.5*(merged?pm:1)),P.v);orb({x:P.x,y:P.y,v:1},'p',bs*.5,P.v*.6)}
+  if(proj){
+    proj.t+=dt;proj.x+=proj.vx*dt;proj.y+=proj.vy*dt;proj.r=bs*1.7*(1+proj.t*3.2);
+    for(let i=0;i<8;i++)spark(proj.x+rnd(-1,1)*proj.r,proj.y+rnd(-1,1)*proj.r,rnd(-80,80)-proj.vx*.1,rnd(-80,80)-proj.vy*.1,.5,Math.random()<.5?COL.p:'255,255,255',rnd(2,5));
+    orb({x:proj.x,y:proj.y,v:1},'p',proj.r,1);
+    if(proj.t>.85){boom(proj.x,proj.y);proj=null}
+  }
+  g.globalCompositeOperation='lighter';
+  for(const p of pa){p.l-=dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.vx*=1-dt*1.5;p.vy*=1-dt*1.5;
+    const a=Math.max(0,p.l/p.m);g.fillStyle=`rgba(${p.c},${a})`;g.beginPath();g.arc(p.x,p.y,p.s*(.5+a),0,7);g.fill()}
+  pa=pa.filter(p=>p.l>0);if(pa.length>1500)pa.splice(0,pa.length-1500);
+  for(const b of blasts){b.l+=dt*1.6;const a=Math.max(0,1-b.l),rr=Math.max(1,b.l*W*.7);
+    const gr=g.createRadialGradient(b.x,b.y,0,b.x,b.y,rr);gr.addColorStop(0,`rgba(255,255,255,${a})`);gr.addColorStop(.3,`rgba(${COL.p},${a*.8})`);gr.addColorStop(1,`rgba(${COL.p},0)`);
+    g.fillStyle=gr;g.beginPath();g.arc(b.x,b.y,rr,0,7);g.fill()}
+  blasts=blasts.filter(b=>b.l<1);
+  for(const r of rings){r.l+=dt*1.4;if(r.l<0)continue;const a=1-r.l;if(a<=0)continue;
+    g.strokeStyle=`rgba(230,190,255,${a})`;g.lineWidth=28*a+2;g.beginPath();g.arc(r.x,r.y,r.l*W*.8,0,7);g.stroke()}
+  rings=rings.filter(r=>r.l<1);
+  g.globalCompositeOperation='source-over';
+  if(flash>0){g.fillStyle=`rgba(255,255,255,${flash*.85})`;g.fillRect(0,0,W,H);flash=Math.max(0,flash-dt*3.5)}
+  if(shake>0){shake=Math.max(0,shake-dt*1.8);stage.style.transform=`translate(${rnd(-1,1)*shake*28}px,${rnd(-1,1)*shake*28}px)`}else stage.style.transform='';
+  const msg=proj?'🟣 HOLLOW PURPLE!':charged>0?'🟣 Charged — open your palm (or tap) to fire':merged?'Hold it…':(R.v>.3&&B.v>.3)?'Pinch the two fingers together':R.v>.3?'🔴 Red — add your middle finger for 🔵 Blue':hands.length?'☝️ Point your index finger':'Show your hand to the camera';
+  if(hint.textContent!==msg)hint.textContent=msg;
+}
+addEventListener('pointerdown',()=>fire());
+addEventListener('keydown',e=>{if(e.code=='Space')fire()});
+$('go').onclick=async()=>{
+  try{
+    const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:1280},height:{ideal:720}},audio:false});
+    vid.srcObject=s;await vid.play();
+    const hs=new Hands({locateFile:f=>`https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/${f}`});
+    hs.setOptions({maxNumHands:2,modelComplexity:1,minDetectionConfidence:.6,minTrackingConfidence:.5});
+    hs.onResults(onRes);
+    $('start').style.display='none';
+    (async function loop(){if(vid.readyState>=2)await hs.send({image:vid});requestAnimationFrame(loop)})();
+    requestAnimationFrame(draw);
+  }catch(e){$('err').textContent='Camera/model failed: '+e.message+' (needs https or localhost)'}
+};
+</script></body></html>
